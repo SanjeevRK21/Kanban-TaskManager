@@ -17,7 +17,7 @@ const C = {
   shadowLg: '0 20px 50px rgba(0,0,0,0.14)',
 };
 
-const api = axios.create({ baseURL: '/api' });
+const api = axios.create({ baseURL: `${(import.meta.env.VITE_API_URL as string) || ''}/api` });
 api.interceptors.request.use(c => { c.headers.Authorization = `Bearer ${localStorage.getItem('token')}`; return c; });
 
 interface Label { id: string; name: string; color: string; }

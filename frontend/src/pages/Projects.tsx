@@ -29,7 +29,7 @@ function avatarColor(name: string): string {
   return AVATAR_COLORS[h];
 }
 
-const api = axios.create({ baseURL: '/api' });
+const api = axios.create({ baseURL: `${(import.meta.env.VITE_API_URL as string) || ''}/api` });
 api.interceptors.request.use(c => { c.headers.Authorization = `Bearer ${localStorage.getItem('token')}`; return c; });
 
 export default function Projects() {

@@ -13,7 +13,7 @@ const C = {
   shadowMd: '0 4px 12px rgba(0,0,0,0.08)',
 };
 
-const api = axios.create({ baseURL: '/api' });
+const api = axios.create({ baseURL: `${(import.meta.env.VITE_API_URL as string) || ''}/api` });
 api.interceptors.request.use(c => { c.headers.Authorization = `Bearer ${localStorage.getItem('token')}`; return c; });
 
 const AVATAR_COLORS = ['#6366f1','#8b5cf6','#ec4899','#f59e0b','#10b981','#06b6d4','#f97316'];

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 
+const API = `${(import.meta.env.VITE_API_URL as string) || ''}/api`;
+
 const C = {
   primary: '#6366f1', primaryDark: '#4f46e5', primaryLight: '#e0e7ff',
   bg: '#f8fafc', surface: '#ffffff', border: '#e2e8f0',
@@ -30,7 +32,7 @@ export default function Login() {
     e.preventDefault();
     setLoading(true); setError('');
     try {
-      const { data } = await axios.post('/api/auth/login', form);
+      const { data } = await axios.post(`${API}/auth/login`, form);
       localStorage.setItem('token', data.token);
       localStorage.setItem('user', JSON.stringify(data.user));
       navigate('/app');
