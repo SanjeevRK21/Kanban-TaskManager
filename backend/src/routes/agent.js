@@ -8,10 +8,15 @@ router.use(auth);
 
 const PREFERRED_MODELS = [
   'llama-3.3-70b-versatile',
+  'llama3-groq-70b-8192-tool-use-preview',
+  'llama3-groq-8b-8192-tool-use-preview',
   'llama-3.1-70b-versatile',
   'llama-3.1-8b-instant',
-  'gemma2-9b-it',
+  'llama3-70b-8192',
+  'llama3-8b-8192',
   'mixtral-8x7b-32768',
+  'gemma2-9b-it',
+  'gemma-7b-it',
 ];
 
 let _groq = null;
@@ -31,8 +36,9 @@ async function getGroq() {
         if (chat.length) _model = chat[0];
       }
     } catch {
-      _model = PREFERRED_MODELS[1]; // fallback
+      _model = PREFERRED_MODELS[1];
     }
+    console.log(`[agent] using model: ${_model}`);
   }
   return { groq: _groq, model: _model };
 }
