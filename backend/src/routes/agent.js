@@ -6,8 +6,36 @@ const auth = require('../middleware/auth');
 
 router.use(auth);
 
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-const MODEL = 'llama-3.1-8b-instant';
+const PREFERRED_MODELS = [
+  'llama-3.3-70b-versatile',
+  'llama-3.1-70b-versatile',
+  'llama-3.1-8b-instant',
+  'gemma2-9b-it',
+  'mixtral-8x7b-32768',
+];
+
+let _groq = null;
+let _model = null;
+
+async function getGroq() {
+  if (!_groq) _groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+  if (!_model) {
+    try {
+      const available = new Set((await _groq.models.list()).data.map(m => m.id));
+      for (const m of PREFERRED_MODELS) {
+        if (available.has(m)) { _model = m; break; }
+      }
+      if (!_model) {
+        const skip = ['whisper', 'guard', 'orpheus', 'safeguard'];
+        const chat = [...available].filter(m => !skip.some(s => m.includes(s)));
+        if (chat.length) _model = chat[0];
+      }
+    } catch {
+      _model = PREFERRED_MODELS[1]; // fallback
+    }
+  }
+  return { groq: _groq, model: _model };
+}
 
 // ─── Tool Definitions ────────────────────────────────────────────────────────
 
@@ -526,10 +554,11 @@ Rules:
 
     const actions = [];
     const MAX_ITER = 10;
+    const { groq, model } = await getGroq();
 
     for (let i = 0; i < MAX_ITER; i++) {
       const response = await groq.chat.completions.create({
-        model: MODEL,
+        model,
         messages,
         tools: TOOLS,
         tool_choice: 'auto',
