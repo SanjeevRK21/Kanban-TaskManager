@@ -64,6 +64,11 @@ interface Sprint { id: string; name: string; goal?: string; start_date?: string;
 interface AppNotification { id: string; type: string; message: string; read: boolean; created_at: string; project_name?: string; task_title?: string; }
 interface TimeLog { id: string; minutes: number; note?: string; user_name: string; logged_at: string; }
 interface Dependency { id: string; title: string; status: string; priority: string; }
+interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  actions?: { tool: string; result: { ok: boolean; message: string } }[];
+}
 
 // ─── Constants ────────────────────────────────────────────────
 const COLUMNS: { key: Task['status']; label: string; dot: string; accent: string; border: string; wipKey: keyof ProjectSettings }[] = [
@@ -1095,6 +1100,12 @@ export default function Board() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  // AI chat
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+
   // Filtering state
   const [filterSearch, setFilterSearch] = useState('');
   const [filterAssignee, setFilterAssignee] = useState('');
@@ -1359,6 +1370,25 @@ export default function Board() {
     await Promise.all(ids.map(id => api.delete(`/tasks/${id}`)));
     setTasks(prev => prev.filter(t => !ids.includes(t.id)));
     setSelectedTaskIds(new Set());
+  }
+
+  async function sendAgentMessage(e: React.FormEvent) {
+    e.preventDefault();
+    if (!chatInput.trim() || chatLoading) return;
+    const userMsg = chatInput.trim();
+    setChatInput('');
+    setChatMessages(prev => [...prev, { role: 'user', content: userMsg }]);
+    setChatLoading(true);
+    try {
+      const { data } = await api.post('/agent', { message: userMsg, projectId });
+      setChatMessages(prev => [...prev, { role: 'assistant', content: data.reply, actions: data.actions }]);
+      api.get(`/tasks/project/${projectId}`).then(r => setTasks(r.data));
+      api.get(`/projects/${projectId}/activity`).then(r => setActivity(r.data));
+    } catch (err: any) {
+      setChatMessages(prev => [...prev, { role: 'assistant', content: err.response?.data?.error || 'Something went wrong. Try again.' }]);
+    } finally {
+      setChatLoading(false);
+    }
   }
 
   async function exportCSV() {
@@ -1773,6 +1803,121 @@ export default function Board() {
           theme={C}
         />
       )}
+
+      {/* AI Chat Bubble */}
+      <div style={{ position: 'fixed', bottom: 24, right: 24, zIndex: 150 }}>
+        {chatOpen && (
+          <div style={{
+            position: 'absolute', bottom: 68, right: 0, width: 360, maxHeight: 500,
+            background: C.surface, border: `1px solid ${C.border}`, borderRadius: 16,
+            boxShadow: C.shadowLg, display: 'flex', flexDirection: 'column', overflow: 'hidden',
+          }}>
+            {/* Header */}
+            <div style={{
+              padding: '14px 18px', borderBottom: `1px solid ${C.border}`,
+              background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
+              display: 'flex', alignItems: 'center', gap: 10,
+            }}>
+              <span style={{ fontSize: 20 }}>⚡</span>
+              <div>
+                <p style={{ margin: 0, fontWeight: 800, fontSize: 14, color: '#fff' }}>AI Assistant</p>
+                <p style={{ margin: 0, fontSize: 11, color: 'rgba(255,255,255,0.75)' }}>Tell me what to do</p>
+              </div>
+              <button onClick={() => setChatOpen(false)}
+                style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#fff', fontSize: 20, cursor: 'pointer', lineHeight: 1, opacity: 0.8 }}>×</button>
+            </div>
+
+            {/* Messages */}
+            <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0 }}
+                 ref={el => { if (el) el.scrollTop = el.scrollHeight; }}>
+              {chatMessages.length === 0 && (
+                <div style={{ textAlign: 'center', padding: '20px 10px' }}>
+                  <p style={{ fontSize: 28, margin: '0 0 8px' }}>🤖</p>
+                  <p style={{ fontSize: 13, color: C.muted, margin: '0 0 14px', lineHeight: 1.5 }}>
+                    Tell me what to do — I can create tasks, assign members, set up sprints, and more.
+                  </p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {[
+                      'Create a task "Fix login bug" high priority, assign to me',
+                      'Create a sprint called Sprint 1, 2 weeks starting today',
+                      'Add subtasks: investigate, fix, test to Fix login bug',
+                    ].map(hint => (
+                      <button key={hint} onClick={() => setChatInput(hint)}
+                        style={{ padding: '7px 12px', background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 11, color: C.muted, cursor: 'pointer', textAlign: 'left' }}
+                        onMouseEnter={e => (e.currentTarget.style.borderColor = C.primary)}
+                        onMouseLeave={e => (e.currentTarget.style.borderColor = C.border)}>
+                        {hint}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {chatMessages.map((msg, i) => (
+                <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start', gap: 4 }}>
+                  <div style={{
+                    maxWidth: '85%', padding: '9px 13px',
+                    borderRadius: msg.role === 'user' ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
+                    background: msg.role === 'user' ? 'linear-gradient(135deg, #6366f1, #8b5cf6)' : C.bg,
+                    color: msg.role === 'user' ? '#fff' : C.text,
+                    fontSize: 13, lineHeight: 1.5,
+                    border: msg.role === 'assistant' ? `1px solid ${C.border}` : 'none',
+                  }}>
+                    {msg.content}
+                  </div>
+                  {msg.actions && msg.actions.length > 0 && (
+                    <div style={{ maxWidth: '85%', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      {msg.actions.map((a, j) => (
+                        <div key={j} style={{
+                          fontSize: 11, padding: '3px 9px', borderRadius: 6,
+                          background: a.result.ok ? C.successLight : C.dangerLight,
+                          color: a.result.ok ? '#166534' : C.danger,
+                          border: `1px solid ${a.result.ok ? '#bbf7d0' : C.blockedBorder}`,
+                        }}>
+                          {a.result.ok ? '✓' : '✗'} {a.result.message}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {chatLoading && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: C.bg, borderRadius: '14px 14px 14px 4px', border: `1px solid ${C.border}`, alignSelf: 'flex-start', maxWidth: '75%' }}>
+                  <span className="spinner" style={{ width: 14, height: 14 }} />
+                  <span style={{ fontSize: 12, color: C.muted }}>Thinking…</span>
+                </div>
+              )}
+            </div>
+
+            {/* Input */}
+            <form onSubmit={sendAgentMessage} style={{ padding: '12px 14px', borderTop: `1px solid ${C.border}`, display: 'flex', gap: 8 }}>
+              <input value={chatInput} onChange={e => setChatInput(e.target.value)}
+                placeholder="Create tasks, assign members, set sprints…"
+                disabled={chatLoading} className="field"
+                style={{ flex: 1, padding: '9px 12px', border: `1.5px solid ${C.border}`, borderRadius: 10, fontSize: 13, background: C.bg, color: C.text, fontFamily: 'inherit' }}
+                onFocus={e => (e.target.style.borderColor = C.primary)}
+                onBlur={e => (e.target.style.borderColor = C.border)} />
+              <button type="submit" disabled={chatLoading || !chatInput.trim()}
+                style={{
+                  padding: '9px 14px', borderRadius: 10, fontSize: 14, border: 'none',
+                  background: chatInput.trim() && !chatLoading ? 'linear-gradient(135deg, #6366f1, #8b5cf6)' : C.border,
+                  color: '#fff', cursor: chatInput.trim() && !chatLoading ? 'pointer' : 'default',
+                }}>↑</button>
+            </form>
+          </div>
+        )}
+
+        {/* Bubble toggle */}
+        <button onClick={() => setChatOpen(o => !o)}
+          style={{
+            width: 54, height: 54, borderRadius: '50%', border: 'none', cursor: 'pointer',
+            background: chatOpen ? C.border : 'linear-gradient(135deg, #6366f1, #8b5cf6)',
+            boxShadow: chatOpen ? 'none' : '0 4px 20px rgba(99,102,241,0.45)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontSize: 22, transition: 'all 0.2s ease',
+          }}>
+          {chatOpen ? <span style={{ color: C.text, fontSize: 20 }}>×</span> : '🤖'}
+        </button>
+      </div>
     </div>
   );
 }
