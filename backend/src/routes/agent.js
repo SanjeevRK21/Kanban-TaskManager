@@ -22,25 +22,29 @@ const PREFERRED_MODELS = [
 let _groq = null;
 let _model = null;
 
-async function getGroq() {
+function getClient() {
   if (!_groq) _groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-  if (!_model) {
+  return _groq;
+}
+
+// Try each model in order until one actually works for a completion call
+async function findWorkingModel(groq, messages) {
+  for (const m of PREFERRED_MODELS) {
     try {
-      const available = new Set((await _groq.models.list()).data.map(m => m.id));
-      for (const m of PREFERRED_MODELS) {
-        if (available.has(m)) { _model = m; break; }
-      }
-      if (!_model) {
-        const skip = ['whisper', 'guard', 'orpheus', 'safeguard'];
-        const chat = [...available].filter(m => !skip.some(s => m.includes(s)));
-        if (chat.length) _model = chat[0];
-      }
-    } catch {
-      _model = PREFERRED_MODELS[1];
+      const r = await groq.chat.completions.create({
+        model: m, messages, tools: TOOLS, tool_choice: 'auto',
+        temperature: 0.2, max_tokens: 1024,
+      });
+      console.log(`[agent] using model: ${m}`);
+      _model = m; // cache for future calls
+      return { response: r, model: m };
+    } catch (err) {
+      const isModelError = err?.status === 404 || err?.message?.includes('model_not_found') || err?.message?.includes('does not exist');
+      if (isModelError) { console.log(`[agent] model ${m} unavailable, trying next...`); continue; }
+      throw err; // non-model error — rethrow
     }
-    console.log(`[agent] using model: ${_model}`);
   }
-  return { groq: _groq, model: _model };
+  throw new Error('No working Groq model found. Check your GROQ_API_KEY and account.');
 }
 
 // ─── Tool Definitions ────────────────────────────────────────────────────────
@@ -560,17 +564,22 @@ Rules:
 
     const actions = [];
     const MAX_ITER = 10;
-    const { groq, model } = await getGroq();
+    const groq = getClient();
+    let activeModel = _model; // may be null on first call
 
     for (let i = 0; i < MAX_ITER; i++) {
-      const response = await groq.chat.completions.create({
-        model,
-        messages,
-        tools: TOOLS,
-        tool_choice: 'auto',
-        temperature: 0.2,
-        max_tokens: 1024,
-      });
+      let response;
+      if (!activeModel) {
+        // First call — probe models until one works
+        const found = await findWorkingModel(groq, messages);
+        response = found.response;
+        activeModel = found.model;
+      } else {
+        response = await groq.chat.completions.create({
+          model: activeModel, messages, tools: TOOLS, tool_choice: 'auto',
+          temperature: 0.2, max_tokens: 1024,
+        });
+      }
 
       const msg = response.choices[0].message;
       messages.push(msg);
