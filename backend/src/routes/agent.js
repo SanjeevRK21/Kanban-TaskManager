@@ -1,19 +1,16 @@
-// Requires: npm install groq-sdk  (in backend/)
+// Requires: npm install @google/generative-ai  (in backend/)
 const router = require('express').Router();
-const Groq = require('groq-sdk');
+const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { pool } = require('../models/db');
 const auth = require('../middleware/auth');
 
 router.use(auth);
 
-// openai/gpt-oss-20b is the current free-tier chat model on Groq
-const MODEL = 'openai/gpt-oss-20b';
-
-let _groq = null;
+let _genAI = null;
 
 function getClient() {
-  if (!_groq) _groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-  return _groq;
+  if (!_genAI) _genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+  return _genAI;
 }
 
 // ─── Context Fetching ─────────────────────────────────────────────────────────
@@ -278,7 +275,7 @@ async function executeTool(toolName, args, context, projectId, userId, io) {
 
 router.post('/', async (req, res) => {
   try {
-    if (!process.env.GROQ_API_KEY) return res.status(500).json({ error: 'GROQ_API_KEY not configured on server.' });
+    if (!process.env.GEMINI_API_KEY) return res.status(500).json({ error: 'GEMINI_API_KEY not configured on server.' });
     const { message, projectId } = req.body;
     if (!message?.trim()) return res.status(400).json({ error: 'Message required' });
 
@@ -341,19 +338,15 @@ Rules:
 - The "reply" field should be a friendly 1-2 sentence summary of what was done.
 - Output ONLY the JSON object. No markdown, no code blocks, no extra text.`;
 
-    const groq = getClient();
-
-    const response = await groq.chat.completions.create({
-      model: MODEL,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: message.trim() },
-      ],
-      temperature: 0.2,
-      max_tokens: 2048,
+    const genAI = getClient();
+    const model = genAI.getGenerativeModel({
+      model: 'gemini-2.0-flash',
+      generationConfig: { temperature: 0.2, maxOutputTokens: 2048, responseMimeType: 'application/json' },
+      systemInstruction: systemPrompt,
     });
 
-    const rawContent = response.choices[0].message.content || '';
+    const result = await model.generateContent(message.trim());
+    const rawContent = result.response.text() || '';
     console.log(`[agent] raw response: ${rawContent.substring(0, 300)}`);
 
     // Parse JSON — handle cases where model wraps in markdown code blocks
