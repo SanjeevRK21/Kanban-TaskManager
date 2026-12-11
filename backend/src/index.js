@@ -19,15 +19,31 @@ const dependenciesRoutes = require('./routes/dependencies');
 const { registerSocketHandlers } = require('./sockets/taskSocket');
 const { sendDueDateReminderEmail } = require('./services/email');
 
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (origin === (process.env.CLIENT_URL || 'http://localhost:5173')) return true;
+  if (origin === 'http://localhost:5173') return true;
+  if (origin.endsWith('.vercel.app')) return true;
+  return false;
+}
+
+const corsOptions = {
+  origin: (origin, callback) => {
+    if (isAllowedOrigin(origin)) callback(null, true);
+    else callback(new Error('Not allowed by CORS'));
+  },
+  credentials: true,
+};
+
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: { origin: process.env.CLIENT_URL || 'http://localhost:5173', methods: ['GET', 'POST'] }
+  cors: { origin: (origin, callback) => { if (isAllowedOrigin(origin)) callback(null, true); else callback(new Error('CORS')); }, methods: ['GET', 'POST'] }
 });
 
 const PORT = process.env.PORT || 5000;
 
-app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:5173' }));
+app.use(cors(corsOptions));
 app.use(express.json());
 app.use((req, _res, next) => { req.io = io; next(); });
 
