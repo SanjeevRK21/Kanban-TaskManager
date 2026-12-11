@@ -24,235 +24,18 @@ function getClient() {
   return _groq;
 }
 
-// Try each model in order until one actually works for a completion call
-async function findWorkingModel(groq, messages) {
-  for (const m of PREFERRED_MODELS) {
-    try {
-      const r = await groq.chat.completions.create({
-        model: m, messages, tools: TOOLS, tool_choice: 'auto',
-        temperature: 0.2, max_tokens: 1024,
-      });
-      console.log(`[agent] using model: ${m}`);
-      _model = m; // cache for future calls
-      return { response: r, model: m };
-    } catch (err) {
-      console.log(`[agent] model ${m} error ${err?.status}: ${err?.message}`);
-      const msg = err?.message || '';
-      const isModelError = msg.includes('model_not_found') || msg.includes('does not exist') || msg.includes('decommissioned') || msg.includes('model_decommissioned');
-      if (isModelError) { console.log(`[agent] model ${m} unavailable, trying next...`); continue; }
-      throw err; // non-model error — rethrow
+async function getModel(groq) {
+  if (_model) return _model;
+  try {
+    const available = new Set((await groq.models.list()).data.map(m => m.id));
+    for (const m of PREFERRED_MODELS) {
+      if (available.has(m)) { _model = m; break; }
     }
-  }
-  throw new Error('No working Groq model found. Check your GROQ_API_KEY and account.');
+  } catch { /* ignore, will use fallback */ }
+  if (!_model) _model = PREFERRED_MODELS[0];
+  console.log(`[agent] using model: ${_model}`);
+  return _model;
 }
-
-// ─── Tool Definitions ────────────────────────────────────────────────────────
-
-const TOOLS = [
-  {
-    type: 'function',
-    function: {
-      name: 'create_project',
-      description: 'Create a new project',
-      parameters: {
-        type: 'object',
-        properties: {
-          name: { type: 'string', description: 'Project name' },
-          description: { type: 'string', description: 'Optional project description' },
-        },
-        required: ['name'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'invite_member',
-      description: 'Invite a user to the current project by their username',
-      parameters: {
-        type: 'object',
-        properties: {
-          username: { type: 'string', description: 'The username of the user to invite' },
-          role: { type: 'string', enum: ['admin', 'developer', 'tester', 'member'], description: 'Role to assign' },
-        },
-        required: ['username'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'create_task',
-      description: 'Create a task in the current project',
-      parameters: {
-        type: 'object',
-        properties: {
-          title: { type: 'string' },
-          description: { type: 'string' },
-          priority: { type: 'string', enum: ['low', 'medium', 'high'] },
-          status: { type: 'string', enum: ['todo', 'in_progress', 'done'] },
-          assignee_username: { type: 'string', description: 'Username of the person to assign (from the members list)' },
-          due_date: { type: 'string', description: 'Due date in YYYY-MM-DD format' },
-          estimate_minutes: { type: 'number', description: 'Estimated time in minutes' },
-        },
-        required: ['title'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'create_subtasks',
-      description: 'Create multiple subtasks for a task (use the task title to identify it)',
-      parameters: {
-        type: 'object',
-        properties: {
-          task_title: { type: 'string', description: 'Title of the parent task' },
-          subtasks: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                title: { type: 'string' },
-                description: { type: 'string' },
-              },
-              required: ['title'],
-            },
-          },
-        },
-        required: ['task_title', 'subtasks'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'update_task',
-      description: 'Update an existing task by title',
-      parameters: {
-        type: 'object',
-        properties: {
-          task_title: { type: 'string', description: 'Title of the task to update (partial match allowed)' },
-          title: { type: 'string' },
-          description: { type: 'string' },
-          priority: { type: 'string', enum: ['low', 'medium', 'high'] },
-          status: { type: 'string', enum: ['todo', 'in_progress', 'done'] },
-          assignee_username: { type: 'string' },
-          due_date: { type: 'string' },
-          blocked: { type: 'boolean' },
-          blocked_reason: { type: 'string' },
-        },
-        required: ['task_title'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'move_tasks',
-      description: 'Move one or more tasks to a different status column',
-      parameters: {
-        type: 'object',
-        properties: {
-          task_titles: { type: 'array', items: { type: 'string' }, description: 'List of task titles to move' },
-          status: { type: 'string', enum: ['todo', 'in_progress', 'done'] },
-        },
-        required: ['task_titles', 'status'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'create_sprint',
-      description: 'Create a new sprint in the current project',
-      parameters: {
-        type: 'object',
-        properties: {
-          name: { type: 'string' },
-          goal: { type: 'string' },
-          start_date: { type: 'string', description: 'YYYY-MM-DD' },
-          end_date: { type: 'string', description: 'YYYY-MM-DD' },
-        },
-        required: ['name'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'add_tasks_to_sprint',
-      description: 'Add tasks to a sprint by their titles',
-      parameters: {
-        type: 'object',
-        properties: {
-          sprint_name: { type: 'string' },
-          task_titles: { type: 'array', items: { type: 'string' } },
-        },
-        required: ['sprint_name', 'task_titles'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'create_label',
-      description: 'Create a label in the current project',
-      parameters: {
-        type: 'object',
-        properties: {
-          name: { type: 'string' },
-          color: { type: 'string', description: 'Hex color e.g. #6366f1' },
-        },
-        required: ['name'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'assign_label',
-      description: 'Assign a label to a task by name',
-      parameters: {
-        type: 'object',
-        properties: {
-          task_title: { type: 'string' },
-          label_name: { type: 'string' },
-        },
-        required: ['task_title', 'label_name'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'add_comment',
-      description: 'Add a comment to a task',
-      parameters: {
-        type: 'object',
-        properties: {
-          task_title: { type: 'string' },
-          content: { type: 'string' },
-        },
-        required: ['task_title', 'content'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'delete_task',
-      description: 'Delete a task by title',
-      parameters: {
-        type: 'object',
-        properties: {
-          task_title: { type: 'string' },
-        },
-        required: ['task_title'],
-      },
-    },
-  },
-];
 
 // ─── Context Fetching ─────────────────────────────────────────────────────────
 
@@ -471,7 +254,6 @@ async function executeTool(toolName, args, context, projectId, userId, io) {
       if (!taskId) return { ok: false, message: `Task "${args.task_title}" not found` };
       let labelId = resolveLabelId(args.label_name);
       if (!labelId) {
-        // Auto-create the label if it doesn't exist
         const r = await pool.query(
           'INSERT INTO labels (project_id, name, color) VALUES ($1, $2, $3) RETURNING *',
           [projectId, args.label_name, '#6366f1']
@@ -540,8 +322,7 @@ router.post('/', async (req, res) => {
     const today = new Date().toISOString().split('T')[0];
 
     const systemPrompt = `You are an AI assistant for TaskFlow, a project management app. Today's date is ${today}.
-
-The user is "${userName}". Use the available tools to perform actions — never just describe what you would do.
+The user is "${userName}".
 
 ${projectId ? `Current project context:
 Members: ${ctx.members.map(m => `@${m.username} (${m.name}, ${m.role})`).join(', ') || 'none'}
@@ -549,61 +330,80 @@ Tasks (latest 50): ${ctx.tasks.map(t => `"${t.title}" [${t.status}, ${t.priority
 Sprints: ${ctx.sprints.map(s => `"${s.name}" [${s.status}]`).join(', ') || 'none'}
 Labels: ${ctx.labels.map(l => `"${l.name}"`).join(', ') || 'none'}` : 'No project context — you can create a new project.'}
 
+IMPORTANT: You MUST respond with ONLY a valid JSON object in this exact format, no other text:
+{
+  "actions": [
+    { "tool": "<tool_name>", "args": { ... } },
+    ...
+  ],
+  "reply": "Brief friendly summary of what was done"
+}
+
+Available tools and their args:
+- create_project: { name, description? }
+- invite_member: { username, role? } (role: admin/developer/tester/member)
+- create_task: { title, description?, priority?, status?, assignee_username?, due_date?, estimate_minutes? }
+- create_subtasks: { task_title, subtasks: [{title, description?}] }
+- update_task: { task_title, title?, description?, priority?, status?, assignee_username?, due_date?, blocked?, blocked_reason? }
+- move_tasks: { task_titles: [], status }
+- create_sprint: { name, goal?, start_date?, end_date? }
+- add_tasks_to_sprint: { sprint_name, task_titles: [] }
+- create_label: { name, color? }
+- assign_label: { task_title, label_name }
+- add_comment: { task_title, content }
+- delete_task: { task_title }
+
 Rules:
-- Always call tools to act. Never say "I would create..." — just do it.
-- For relative dates ("next Friday", "in 2 weeks"), calculate from today (${today}) and use YYYY-MM-DD.
-- When assigning, match against the members list by username or name.
-- To create multiple tasks, call create_task once per task.
-- After all actions are done, give a short friendly summary of everything that was done.
-- If a user or resource is not found, say so clearly and continue with the rest.`;
+- List ALL actions needed in the "actions" array — execute everything in one response.
+- For due dates like "next Friday", calculate from today (${today}) and use YYYY-MM-DD format.
+- Use exact usernames from the Members list when assigning.
+- If the user asks to create a project AND tasks, include both create_project and create_task actions.
+- If something can't be done (user not found etc), skip it and mention in the reply.
+- The "reply" field should be a friendly 1-2 sentence summary of what was done.
+- Output ONLY the JSON object. No markdown, no code blocks, no extra text.`;
 
-    const messages = [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: message.trim() },
-    ];
-
-    const actions = [];
-    const MAX_ITER = 10;
     const groq = getClient();
-    let activeModel = _model; // may be null on first call
+    const model = await getModel(groq);
 
-    for (let i = 0; i < MAX_ITER; i++) {
-      let response;
-      if (!activeModel) {
-        // First call — probe models until one works
-        const found = await findWorkingModel(groq, messages);
-        response = found.response;
-        activeModel = found.model;
-      } else {
-        response = await groq.chat.completions.create({
-          model: activeModel, messages, tools: TOOLS, tool_choice: 'auto',
-          temperature: 0.2, max_tokens: 1024,
-        });
+    const response = await groq.chat.completions.create({
+      model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: message.trim() },
+      ],
+      temperature: 0.2,
+      max_tokens: 2048,
+    });
+
+    const rawContent = response.choices[0].message.content || '';
+    console.log(`[agent] raw response: ${rawContent.substring(0, 300)}`);
+
+    // Parse JSON — handle cases where model wraps in markdown code blocks
+    let parsed;
+    try {
+      const cleaned = rawContent.replace(/^```(?:json)?\n?/m, '').replace(/\n?```$/m, '').trim();
+      parsed = JSON.parse(cleaned);
+    } catch {
+      const match = rawContent.match(/\{[\s\S]*\}/);
+      if (match) {
+        try { parsed = JSON.parse(match[0]); } catch { /* fall through */ }
       }
-
-      const msg = response.choices[0].message;
-      messages.push(msg);
-
-      if (!msg.tool_calls || msg.tool_calls.length === 0) {
-        return res.json({ reply: msg.content || 'Done.', actions });
-      }
-
-      const toolResults = [];
-      for (const tc of msg.tool_calls) {
-        let args = {};
-        try { args = JSON.parse(tc.function.arguments); } catch { /* ignore */ }
-        const result = await executeTool(tc.function.name, args, ctx, projectId, req.user.id, req.io);
-        actions.push({ tool: tc.function.name, result });
-        toolResults.push({
-          role: 'tool',
-          tool_call_id: tc.id,
-          content: JSON.stringify(result),
-        });
-      }
-      messages.push(...toolResults);
     }
 
-    res.json({ reply: 'Done — check the board for updates.', actions });
+    if (!parsed || !Array.isArray(parsed.actions)) {
+      // Model didn't follow JSON format — return its text as-is
+      return res.json({ reply: rawContent || 'Done.', actions: [] });
+    }
+
+    // Execute all actions
+    const actions = [];
+    for (const action of parsed.actions) {
+      if (!action.tool || !action.args) continue;
+      const result = await executeTool(action.tool, action.args, ctx, projectId, req.user.id, req.io);
+      actions.push({ tool: action.tool, result });
+    }
+
+    return res.json({ reply: parsed.reply || 'Done.', actions });
   } catch (err) {
     console.error('[agent]', err.message);
     res.status(500).json({ error: err.message || 'Agent error' });
