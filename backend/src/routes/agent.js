@@ -36,7 +36,9 @@ async function findWorkingModel(groq, messages) {
       _model = m; // cache for future calls
       return { response: r, model: m };
     } catch (err) {
-      const isModelError = err?.status === 404 || err?.status === 400 || err?.message?.includes('model_not_found') || err?.message?.includes('does not exist') || err?.message?.includes('decommissioned');
+      console.log(`[agent] model ${m} error ${err?.status}: ${err?.message}`);
+      const msg = err?.message || '';
+      const isModelError = msg.includes('model_not_found') || msg.includes('does not exist') || msg.includes('decommissioned') || msg.includes('model_decommissioned');
       if (isModelError) { console.log(`[agent] model ${m} unavailable, trying next...`); continue; }
       throw err; // non-model error — rethrow
     }
@@ -515,6 +517,7 @@ async function executeTool(toolName, args, context, projectId, userId, io) {
 
 router.post('/', async (req, res) => {
   try {
+    if (!process.env.GROQ_API_KEY) return res.status(500).json({ error: 'GROQ_API_KEY not configured on server.' });
     const { message, projectId } = req.body;
     if (!message?.trim()) return res.status(400).json({ error: 'Message required' });
 
