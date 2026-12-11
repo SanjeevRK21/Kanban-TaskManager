@@ -6,15 +6,8 @@ const auth = require('../middleware/auth');
 
 router.use(auth);
 
-const PREFERRED_MODELS = [
-  'gemma2-9b-it',
-  'mixtral-8x7b-32768',
-  'llama-3.1-8b-instant',
-  'llama-3.1-70b-versatile',
-  'llama3-70b-8192',
-  'llama3-8b-8192',
-  'gemma-7b-it',
-];
+// Models that are NOT suitable for text generation
+const SKIP_KEYWORDS = ['whisper', 'guard', 'vision', 'tts', 'embed', 'orpheus', 'safeguard', 'distil'];
 
 let _groq = null;
 let _model = null;
@@ -27,13 +20,23 @@ function getClient() {
 async function getModel(groq) {
   if (_model) return _model;
   try {
-    const available = new Set((await groq.models.list()).data.map(m => m.id));
-    for (const m of PREFERRED_MODELS) {
-      if (available.has(m)) { _model = m; break; }
+    const all = (await groq.models.list()).data.map(m => m.id);
+    console.log(`[agent] available models: ${all.join(', ')}`);
+    // Filter to chat-capable models
+    const chat = all.filter(m => !SKIP_KEYWORDS.some(k => m.toLowerCase().includes(k)));
+    if (chat.length) {
+      // Prefer larger/more capable ones if name hints at size
+      const sorted = chat.sort((a, b) => {
+        const score = m => m.includes('70b') ? 3 : m.includes('8b') || m.includes('9b') ? 2 : 1;
+        return score(b) - score(a);
+      });
+      _model = sorted[0];
     }
-  } catch { /* ignore, will use fallback */ }
-  if (!_model) _model = PREFERRED_MODELS[0];
-  console.log(`[agent] using model: ${_model}`);
+  } catch (err) {
+    console.error('[agent] models.list() failed:', err.message);
+  }
+  if (!_model) return null; // will surface as error to user
+  console.log(`[agent] selected model: ${_model}`);
   return _model;
 }
 
@@ -364,6 +367,7 @@ Rules:
 
     const groq = getClient();
     const model = await getModel(groq);
+    if (!model) return res.status(500).json({ error: 'No chat models available on this Groq account. Check console.groq.com/docs/models.' });
 
     const response = await groq.chat.completions.create({
       model,
