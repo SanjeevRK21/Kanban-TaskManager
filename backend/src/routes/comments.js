@@ -2,6 +2,7 @@ const router = require('express').Router();
 const { pool } = require('../models/db');
 const auth = require('../middleware/auth');
 const { sendCommentEmail } = require('../services/email');
+const { createNotification } = require('./notifications');
 
 router.use(auth);
 
@@ -42,7 +43,7 @@ router.post('/task/:taskId', async (req, res) => {
     if (taskRes.rows.length) {
       const { project_id, assignee_id, assignee_email, assignee_name, project_name, title } = taskRes.rows[0];
       req.io.to(`project:${project_id}`).emit('comment-created', comment);
-      // Email assignee if they're not the one commenting
+      // Email + notify assignee if they're not the one commenting
       if (assignee_id && assignee_id !== req.user.id && assignee_email) {
         sendCommentEmail({
           to: assignee_email,
@@ -53,6 +54,31 @@ router.post('/task/:taskId', async (req, res) => {
           projectName: project_name,
           projectId: project_id,
         });
+        createNotification(pool, req.io, {
+          userId: assignee_id,
+          projectId: project_id,
+          taskId: req.params.taskId,
+          type: 'comment',
+          message: `${comment.author_name} commented on "${title}"`,
+        });
+      }
+      // @mention notifications
+      const mentions = [...content.matchAll(/@(\w+)/g)].map(m => m[1]);
+      for (const username of mentions) {
+        const userRes = await pool.query(
+          `SELECT u.id FROM users u JOIN project_members pm ON pm.user_id = u.id
+           WHERE u.username = $1 AND pm.project_id = $2 AND u.id != $3`,
+          [username, project_id, req.user.id]
+        );
+        if (userRes.rows.length) {
+          createNotification(pool, req.io, {
+            userId: userRes.rows[0].id,
+            projectId: project_id,
+            taskId: req.params.taskId,
+            type: 'mention',
+            message: `${comment.author_name} mentioned you: "${content.substring(0, 80)}${content.length > 80 ? '...' : ''}"`,
+          });
+        }
       }
     }
     res.status(201).json(comment);

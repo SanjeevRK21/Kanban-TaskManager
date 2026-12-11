@@ -145,3 +145,64 @@ CREATE TABLE IF NOT EXISTS automation_rules (
 );
 
 CREATE INDEX IF NOT EXISTS idx_automation_rules_project ON automation_rules(project_id, enabled);
+
+-- ============================================================
+-- FEATURE ADDITIONS
+-- ============================================================
+
+-- Subtask enhancements
+ALTER TABLE subtasks ADD COLUMN IF NOT EXISTS description TEXT;
+ALTER TABLE subtasks ADD COLUMN IF NOT EXISTS due_date DATE;
+
+-- Task estimate
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS estimate_minutes INT;
+
+-- Task dependencies
+CREATE TABLE IF NOT EXISTS task_dependencies (
+  task_id UUID REFERENCES tasks(id) ON DELETE CASCADE,
+  depends_on_id UUID REFERENCES tasks(id) ON DELETE CASCADE,
+  PRIMARY KEY (task_id, depends_on_id)
+);
+
+-- Time tracking
+CREATE TABLE IF NOT EXISTS time_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  task_id UUID REFERENCES tasks(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  minutes INT NOT NULL CHECK (minutes > 0),
+  note TEXT,
+  logged_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_time_logs_task ON time_logs(task_id);
+
+-- Sprints
+CREATE TABLE IF NOT EXISTS sprints (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID REFERENCES projects(id) ON DELETE CASCADE,
+  name VARCHAR(200) NOT NULL,
+  goal TEXT,
+  start_date DATE,
+  end_date DATE,
+  status VARCHAR(20) CHECK (status IN ('planning', 'active', 'completed')) DEFAULT 'planning',
+  created_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sprints_project ON sprints(project_id);
+
+CREATE TABLE IF NOT EXISTS sprint_tasks (
+  sprint_id UUID REFERENCES sprints(id) ON DELETE CASCADE,
+  task_id UUID REFERENCES tasks(id) ON DELETE CASCADE,
+  PRIMARY KEY (sprint_id, task_id)
+);
+
+-- In-app notifications
+CREATE TABLE IF NOT EXISTS notifications (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  project_id UUID REFERENCES projects(id) ON DELETE CASCADE,
+  task_id UUID REFERENCES tasks(id) ON DELETE SET NULL,
+  type VARCHAR(50) NOT NULL,
+  message TEXT NOT NULL,
+  read BOOLEAN DEFAULT false,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read, created_at DESC);

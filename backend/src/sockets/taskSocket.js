@@ -39,6 +39,7 @@ function registerSocketHandlers(io) {
     } catch { /* use fallback */ }
 
     socket.userData = userInfo;
+    socket.join(`user:${userInfo.id}`);
     console.log(`User ${userInfo.name} (${userInfo.id}) connected`);
 
     socket.on('join-project', (projectId) => {

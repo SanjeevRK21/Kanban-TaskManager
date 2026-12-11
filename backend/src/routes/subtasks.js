@@ -18,15 +18,15 @@ router.get('/task/:taskId', async (req, res) => {
 
 router.post('/task/:taskId', async (req, res) => {
   try {
-    const { title } = req.body;
+    const { title, description, due_date } = req.body;
     if (!title?.trim()) return res.status(400).json({ error: 'Title required' });
     const maxPos = await pool.query(
       'SELECT COALESCE(MAX(position), -1) + 1 as next_pos FROM subtasks WHERE task_id = $1',
       [req.params.taskId]
     );
     const result = await pool.query(
-      'INSERT INTO subtasks (task_id, title, position) VALUES ($1, $2, $3) RETURNING *',
-      [req.params.taskId, title.trim(), maxPos.rows[0].next_pos]
+      'INSERT INTO subtasks (task_id, title, description, due_date, position) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+      [req.params.taskId, title.trim(), description || null, due_date || null, maxPos.rows[0].next_pos]
     );
     res.status(201).json(result.rows[0]);
   } catch {
@@ -36,7 +36,7 @@ router.post('/task/:taskId', async (req, res) => {
 
 router.patch('/:id', async (req, res) => {
   try {
-    const allowed = ['title', 'completed', 'position'];
+    const allowed = ['title', 'completed', 'position', 'description', 'due_date'];
     const setClauses = [];
     const values = [];
     for (const field of allowed) {

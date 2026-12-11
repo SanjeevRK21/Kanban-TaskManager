@@ -228,14 +228,14 @@
   animation: slideUp 0.25s ease both;
   transition: background 0.15s ease;
 }
-.comment-item:hover { background: #f1f5f9 !important; }
+.comment-item:hover { filter: brightness(0.97); }
 
 /* ── Subtask row ────────────────────────────────────── */
 .subtask-row {
   animation: slideUp 0.2s ease both;
   transition: background 0.15s ease;
 }
-.subtask-row:hover { background: #f1f5f9 !important; }
+.subtask-row:hover { filter: brightness(0.97); }
 
 /* ── Role badge ─────────────────────────────────────── */
 .role-badge {
@@ -260,7 +260,7 @@
 .member-row {
   transition: background 0.15s ease;
 }
-.member-row:hover { background: #f1f5f9 !important; }
+.member-row:hover { filter: brightness(0.97); }
 
 /* ── Analytics card ────────────────────────────────────── */
 .analytics-card {

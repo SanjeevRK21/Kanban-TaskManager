@@ -2,6 +2,7 @@ const router = require('express').Router();
 const { pool } = require('../models/db');
 const auth = require('../middleware/auth');
 const { sendAssignmentEmail } = require('../services/email');
+const { createNotification } = require('./notifications');
 
 router.use(auth);
 
@@ -57,6 +58,41 @@ async function runAutomationRules(projectId, triggerEvent, triggerValue, task) {
   } catch { /* non-fatal */ }
 }
 
+router.get('/project/:projectId/export', async (req, res) => {
+  try {
+    if (!await isMember(req.params.projectId, req.user.id))
+      return res.status(403).json({ error: 'Access denied' });
+    const result = await pool.query(
+      `SELECT t.title, t.description, t.status, t.priority, t.due_date,
+              u.name as assignee, t.created_at, t.updated_at,
+              t.blocked, t.blocked_reason,
+              (SELECT COUNT(*) FROM subtasks WHERE task_id = t.id) as subtask_count,
+              (SELECT COUNT(*) FROM subtasks WHERE task_id = t.id AND completed = true) as subtask_done
+       FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id
+       WHERE t.project_id = $1 ORDER BY t.status, t.position`,
+      [req.params.projectId]
+    );
+    const rows = result.rows;
+    const headers = ['Title','Description','Status','Priority','Assignee','Due Date','Blocked','Blocked Reason','Subtasks Done','Subtasks Total','Created At','Updated At'];
+    const csvLines = [headers.join(',')];
+    for (const r of rows) {
+      const escape = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      csvLines.push([
+        escape(r.title), escape(r.description), escape(r.status), escape(r.priority),
+        escape(r.assignee), escape(r.due_date ? r.due_date.toISOString().split('T')[0] : ''),
+        escape(r.blocked ? 'Yes' : 'No'), escape(r.blocked_reason),
+        escape(r.subtask_done), escape(r.subtask_count),
+        escape(r.created_at?.toISOString()), escape(r.updated_at?.toISOString()),
+      ].join(','));
+    }
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', 'attachment; filename="tasks.csv"');
+    res.send(csvLines.join('\n'));
+  } catch {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 router.get('/project/:projectId', async (req, res) => {
   try {
     if (!await isMember(req.params.projectId, req.user.id))
@@ -75,6 +111,39 @@ router.get('/project/:projectId', async (req, res) => {
       [req.params.projectId]
     );
     res.json(result.rows);
+  } catch {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.patch('/bulk', async (req, res) => {
+  try {
+    const { ids, status, priority, assignee_id } = req.body;
+    if (!ids || !ids.length) return res.status(400).json({ error: 'No task ids provided' });
+    const firstTask = await pool.query('SELECT project_id FROM tasks WHERE id = $1', [ids[0]]);
+    if (!firstTask.rows.length) return res.status(404).json({ error: 'Task not found' });
+    const projectId = firstTask.rows[0].project_id;
+    if (!await isMember(projectId, req.user.id)) return res.status(403).json({ error: 'Access denied' });
+    const setClauses = ['updated_at = NOW()'];
+    const values = [];
+    if (status) { setClauses.push(`status = $${values.length + 1}`); values.push(status); }
+    if (priority) { setClauses.push(`priority = $${values.length + 1}`); values.push(priority); }
+    if ('assignee_id' in req.body) { setClauses.push(`assignee_id = $${values.length + 1}`); values.push(assignee_id || null); }
+    if (setClauses.length === 1) return res.status(400).json({ error: 'Nothing to update' });
+    const idPlaceholders = ids.map((_, i) => `$${values.length + i + 1}`).join(',');
+    values.push(...ids);
+    const result = await pool.query(
+      `UPDATE tasks SET ${setClauses.join(', ')} WHERE id IN (${idPlaceholders}) RETURNING id`,
+      values
+    );
+    for (const id of ids) {
+      const t = await pool.query(
+        `SELECT t.*, u.name as assignee_name FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id WHERE t.id = $1`,
+        [id]
+      );
+      if (t.rows.length) req.io.to(`project:${projectId}`).emit('task-updated', t.rows[0]);
+    }
+    res.json({ updated: result.rows.length });
   } catch {
     res.status(500).json({ error: 'Server error' });
   }
@@ -111,6 +180,13 @@ router.post('/', async (req, res) => {
         const { email, assignee_name, assigner_name, project_name } = r.rows[0];
         sendAssignmentEmail({ to: email, assigneeName: assignee_name, assignerName: assigner_name, taskTitle: title, taskDescription: description || '', projectName: project_name, projectId: project_id });
       }).catch(() => {});
+      createNotification(pool, req.io, {
+        userId: assignee_id,
+        projectId: project_id,
+        taskId: task.id,
+        type: 'assigned',
+        message: `You were assigned to "${title}"`,
+      });
     }
     res.status(201).json(task);
   } catch {
@@ -138,7 +214,7 @@ router.patch('/:id', async (req, res) => {
       }
     }
 
-    const allowed = ['title', 'description', 'status', 'priority', 'assignee_id', 'due_date', 'position', 'blocked', 'blocked_reason'];
+    const allowed = ['title', 'description', 'status', 'priority', 'assignee_id', 'due_date', 'position', 'blocked', 'blocked_reason', 'estimate_minutes'];
     const setClauses = [];
     const values = [];
     for (const field of allowed) {
@@ -218,6 +294,13 @@ router.patch('/:id', async (req, res) => {
         const { email, assignee_name, assigner_name, project_name } = r.rows[0];
         sendAssignmentEmail({ to: email, assigneeName: assignee_name, assignerName: assigner_name, taskTitle: task.title || taskTitle, taskDescription: task.description || '', projectName: project_name, projectId });
       }).catch(() => {});
+      createNotification(pool, req.io, {
+        userId: newAssigneeId,
+        projectId,
+        taskId: task.id,
+        type: 'assigned',
+        message: `You were assigned to "${task.title || taskTitle}"`,
+      });
     }
     res.json(task);
   } catch {

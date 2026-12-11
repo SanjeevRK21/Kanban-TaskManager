@@ -4,6 +4,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 
+const { pool } = require('./models/db');
 const authRoutes = require('./routes/auth');
 const projectRoutes = require('./routes/projects');
 const taskRoutes = require('./routes/tasks');
@@ -11,7 +12,12 @@ const commentRoutes = require('./routes/comments');
 const subtaskRoutes = require('./routes/subtasks');
 const labelRoutes = require('./routes/labels');
 const analyticsRoutes = require('./routes/analytics');
+const notificationsRoutes = require('./routes/notifications');
+const timelogsRoutes = require('./routes/timelogs');
+const sprintsRoutes = require('./routes/sprints');
+const dependenciesRoutes = require('./routes/dependencies');
 const { registerSocketHandlers } = require('./sockets/taskSocket');
+const { sendDueDateReminderEmail } = require('./services/email');
 
 const app = express();
 const server = http.createServer(app);
@@ -32,7 +38,42 @@ app.use('/api/comments', commentRoutes);
 app.use('/api/subtasks', subtaskRoutes);
 app.use('/api/labels', labelRoutes);
 app.use('/api/analytics', analyticsRoutes);
+app.use('/api/notifications', notificationsRoutes);
+app.use('/api/time-logs', timelogsRoutes);
+app.use('/api/sprints', sprintsRoutes);
+app.use('/api/dependencies', dependenciesRoutes);
 
 registerSocketHandlers(io);
+
+async function checkDueDateReminders() {
+  try {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const dateStr = tomorrow.toISOString().split('T')[0];
+    const tasks = await pool.query(
+      `SELECT t.id, t.title, t.due_date, u.email, u.name as assignee_name, p.name as project_name, t.project_id
+       FROM tasks t
+       JOIN users u ON u.id = t.assignee_id
+       JOIN projects p ON p.id = t.project_id
+       WHERE t.due_date = $1 AND t.status != 'done' AND t.assignee_id IS NOT NULL`,
+      [dateStr]
+    );
+    for (const task of tasks.rows) {
+      sendDueDateReminderEmail({
+        to: task.email,
+        assigneeName: task.assignee_name,
+        taskTitle: task.title,
+        projectName: task.project_name,
+        projectId: task.project_id,
+        dueDate: dateStr,
+      });
+    }
+    if (tasks.rows.length) console.log(`[reminders] Sent ${tasks.rows.length} due-date reminders`);
+  } catch (err) {
+    console.error('[reminders] error:', err.message);
+  }
+}
+setInterval(checkDueDateReminders, 3600 * 1000);
+setTimeout(checkDueDateReminders, 5000);
 
 server.listen(PORT, () => console.log(`Task Manager backend running on port ${PORT}`));
