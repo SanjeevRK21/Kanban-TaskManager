@@ -39,7 +39,7 @@ async function findWorkingModel(groq, messages) {
       _model = m; // cache for future calls
       return { response: r, model: m };
     } catch (err) {
-      const isModelError = err?.status === 404 || err?.message?.includes('model_not_found') || err?.message?.includes('does not exist');
+      const isModelError = err?.status === 404 || err?.status === 400 || err?.message?.includes('model_not_found') || err?.message?.includes('does not exist') || err?.message?.includes('decommissioned');
       if (isModelError) { console.log(`[agent] model ${m} unavailable, trying next...`); continue; }
       throw err; // non-model error — rethrow
     }
