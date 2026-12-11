@@ -339,14 +339,24 @@ Rules:
 - Output ONLY the JSON object. No markdown, no code blocks, no extra text.`;
 
     const genAI = getClient();
-    const model = genAI.getGenerativeModel({
-      model: 'gemini-3.8-flash',
-      generationConfig: { temperature: 0.2, maxOutputTokens: 2048, responseMimeType: 'application/json' },
-      systemInstruction: systemPrompt,
-    });
-
-    const result = await model.generateContent(message.trim());
-    const rawContent = result.response.text() || '';
+    const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-3.8-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash'];
+    let rawContent = '';
+    for (const modelName of GEMINI_MODELS) {
+      try {
+        const model = genAI.getGenerativeModel({
+          model: modelName,
+          generationConfig: { temperature: 0.2, maxOutputTokens: 2048, responseMimeType: 'application/json' },
+          systemInstruction: systemPrompt,
+        });
+        const result = await model.generateContent(message.trim());
+        rawContent = result.response.text() || '';
+        console.log(`[agent] used model: ${modelName}`);
+        break;
+      } catch (err) {
+        console.log(`[agent] ${modelName} failed: ${err.message?.substring(0, 80)}, trying next...`);
+      }
+    }
+    if (!rawContent) return res.status(503).json({ error: 'All Gemini models unavailable, try again in a moment.' });
     console.log(`[agent] raw response: ${rawContent.substring(0, 300)}`);
 
     // Parse JSON — handle cases where model wraps in markdown code blocks
