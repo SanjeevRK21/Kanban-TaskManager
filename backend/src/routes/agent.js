@@ -7,15 +7,12 @@ const auth = require('../middleware/auth');
 router.use(auth);
 
 const PREFERRED_MODELS = [
-  'llama-3.3-70b-versatile',
-  'llama3-groq-70b-8192-tool-use-preview',
-  'llama3-groq-8b-8192-tool-use-preview',
-  'llama-3.1-70b-versatile',
+  'gemma2-9b-it',
+  'mixtral-8x7b-32768',
   'llama-3.1-8b-instant',
+  'llama-3.1-70b-versatile',
   'llama3-70b-8192',
   'llama3-8b-8192',
-  'mixtral-8x7b-32768',
-  'gemma2-9b-it',
   'gemma-7b-it',
 ];
 
