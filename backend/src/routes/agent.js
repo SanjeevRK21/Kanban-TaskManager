@@ -6,38 +6,14 @@ const auth = require('../middleware/auth');
 
 router.use(auth);
 
-// Models that are NOT suitable for text generation
-const SKIP_KEYWORDS = ['whisper', 'guard', 'vision', 'tts', 'embed', 'orpheus', 'safeguard', 'distil'];
+// openai/gpt-oss-20b is the current free-tier chat model on Groq
+const MODEL = 'openai/gpt-oss-20b';
 
 let _groq = null;
-let _model = null;
 
 function getClient() {
   if (!_groq) _groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
   return _groq;
-}
-
-async function getModel(groq) {
-  if (_model) return _model;
-  try {
-    const all = (await groq.models.list()).data.map(m => m.id);
-    console.log(`[agent] available models: ${all.join(', ')}`);
-    // Filter to chat-capable models
-    const chat = all.filter(m => !SKIP_KEYWORDS.some(k => m.toLowerCase().includes(k)));
-    if (chat.length) {
-      // Prefer larger/more capable ones if name hints at size
-      const sorted = chat.sort((a, b) => {
-        const score = m => m.includes('70b') ? 3 : m.includes('8b') || m.includes('9b') ? 2 : 1;
-        return score(b) - score(a);
-      });
-      _model = sorted[0];
-    }
-  } catch (err) {
-    console.error('[agent] models.list() failed:', err.message);
-  }
-  if (!_model) return null; // will surface as error to user
-  console.log(`[agent] selected model: ${_model}`);
-  return _model;
 }
 
 // ─── Context Fetching ─────────────────────────────────────────────────────────
@@ -366,11 +342,9 @@ Rules:
 - Output ONLY the JSON object. No markdown, no code blocks, no extra text.`;
 
     const groq = getClient();
-    const model = await getModel(groq);
-    if (!model) return res.status(500).json({ error: 'No chat models available on this Groq account. Check console.groq.com/docs/models.' });
 
     const response = await groq.chat.completions.create({
-      model,
+      model: MODEL,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: message.trim() },
