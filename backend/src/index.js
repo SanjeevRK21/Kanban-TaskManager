@@ -16,6 +16,7 @@ const notificationsRoutes = require('./routes/notifications');
 const timelogsRoutes = require('./routes/timelogs');
 const sprintsRoutes = require('./routes/sprints');
 const dependenciesRoutes = require('./routes/dependencies');
+const agentRoutes = require('./routes/agent');
 const { registerSocketHandlers } = require('./sockets/taskSocket');
 const { sendDueDateReminderEmail } = require('./services/email');
 
@@ -58,6 +59,7 @@ app.use('/api/notifications', notificationsRoutes);
 app.use('/api/time-logs', timelogsRoutes);
 app.use('/api/sprints', sprintsRoutes);
 app.use('/api/dependencies', dependenciesRoutes);
+app.use('/api/agent', agentRoutes);
 
 registerSocketHandlers(io);
 
